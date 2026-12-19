@@ -18,12 +18,10 @@ files were written by hand to its spec.
 ## Flow
 
 ```
-push to main ─► ci.yaml ─► cd.yaml ──────────────► testing (Pi, https://cv-mcp.local)
-                lint        writes testing/release.env
-                test        verify /health
-                image (aarch64)
-                scan
-                publish gitea.local/nate/cv-mcp:<sha>, :testing
+push to main ─► ci.yaml ─► image.yaml ─────────► cd.yaml ─► testing (Pi, https://cv-mcp.local)
+                lint       image (aarch64)        writes testing/release.env
+                test       scan                   verify /health
+                           publish gitea.local/nate/cv-mcp:<sha>, :testing
 
 human: Promote → production ─► release.yaml ────► production (Pi, https://n8k.org)
                                check (main, image exists)
@@ -43,6 +41,16 @@ testing ran and CI scanned; promotion never rebuilds.
 |---|---|---|
 | lint | `nix develop .#ci -c ruff check .`, `nixfmt --check` on the Nix files | always |
 | test | `nix flake check` (pytest suite + app package as derivations) | always |
+
+`ci.yaml` has no `labels:`, so either Woodpecker agent can run it. `image.yaml`,
+`cd.yaml` and `release.yaml` say `labels: host: pi`: the image is aarch64 and built
+by the Pi's nix-daemon, and the deploys write into the Pi's `/opt/cicd`. Clones point
+`gitea.local` at the Pi's LAN address (192.168.1.5), which works from either agent.
+
+### `.woodpecker/image.yaml`: after `ci`, push to `main` and manual (Pi agent)
+
+| Step | Runs | When |
+|---|---|---|
 | image | `"$(nix build --print-out-paths .#image)" > image.tar` (aarch64) | main |
 | scan | `trivy image --input image.tar --ignorefile .trivyignore.yaml`, fails on fixable HIGH/CRITICAL | main |
 | publish | `skopeo copy` to `gitea.local/nate/cv-mcp:${CI_COMMIT_SHA}`, then `:testing` → same digest | main |
@@ -50,7 +58,7 @@ testing ran and CI scanned; promotion never rebuilds.
 The scan runs on the tar before the push, so an image that fails it is never
 published.
 
-### `.woodpecker/cd.yaml`: after `ci` on `main`
+### `.woodpecker/cd.yaml`: after `image` on `main`
 
 | Step | Runs |
 |---|---|
@@ -172,8 +180,8 @@ Nothing is rebuilt either way. Never deploy `:testing`, `:production` or
 
 | Secret | Scope | Where it comes from | Used by |
 |---|---|---|---|
-| `ci_registry_user` | global | cicd.nix `globalSecrets` (exists) | ci.yaml publish; release.yaml check, tag |
-| `ci_registry_password` | global | cicd.nix `globalSecrets` (exists) | ci.yaml publish; release.yaml check, tag |
+| `ci_registry_user` | global | cicd.nix `globalSecrets` (exists) | image.yaml publish; release.yaml check, tag |
+| `ci_registry_password` | global | cicd.nix `globalSecrets` (exists) | image.yaml publish; release.yaml check, tag |
 
 No repo secrets: nothing leaves the Pi.
 
