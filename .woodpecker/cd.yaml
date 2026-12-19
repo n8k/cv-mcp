@@ -1,4 +1,4 @@
-# cd.yaml — deploy the testing tier on the Pi after ci.yaml passes on main.
+# cd.yaml — deploy the testing tier on the Pi after ci.yaml and image.yaml pass on main.
 #
 # Same contract as hippo and 321fire: this workflow only writes two files into
 # /opt/cicd/cv-mcp/testing/ and never talks to Docker itself.
@@ -17,13 +17,17 @@ when:
     branch: main
 
 depends_on:
-  - ci
+  - image
+
+# Runs on the Pi's agent: it deploys to or builds for the Pi.
+labels:
+  host: pi
 
 clone:
   git:
     image: woodpeckerci/plugin-git
     extra_hosts:
-      - "gitea.local:host-gateway"
+      - "gitea.local:192.168.1.5"
 
 variables:
   - &host_nix

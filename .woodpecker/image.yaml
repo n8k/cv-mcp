@@ -1,0 +1,83 @@
+# image.yaml — build, scan and publish the testing image, after ci.yaml passes on main.
+#
+#   image    stream the aarch64 image to image.tar
+#   scan     Trivy on image.tar, fails on fixable HIGH/CRITICAL
+#   publish  push gitea.local/nate/cv-mcp:<sha>, then move the `testing` tag to it
+#
+# Runs on the Pi's agent (`labels: host: pi`): the image runs on the Pi (aarch64), and the
+# Pi's own nix-daemon builds it. Needs the repo Trusted (network + volumes).
+
+when:
+  - event: [push, manual]
+    branch: main
+
+depends_on:
+  - ci
+
+labels:
+  host: pi
+
+clone:
+  git:
+    image: woodpeckerci/plugin-git
+    extra_hosts:
+      - "gitea.local:192.168.1.5"
+
+variables:
+  - &host_nix
+    image: alpine:3.22
+    volumes:
+      - /nix:/nix:ro
+    environment:
+      PATH: /nix/var/nix/profiles/system/sw/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      NIX_REMOTE: daemon
+      # The container has no /etc/nix/nix.conf, so the client needs this.
+      NIX_CONFIG: |
+        experimental-features = nix-command flakes
+        accept-flake-config = false
+      XDG_CACHE_HOME: /woodpecker/.cache
+
+steps:
+  - name: image
+    <<: *host_nix
+    commands:
+      - '"$(nix build --no-link --print-out-paths .#image)" > image.tar'
+
+  # The vulnerability DB is kept in the host's /var/cache/woodpecker/trivy (cicd.nix), so
+  # only changes are downloaded, not the whole DB on every run. Secret scanning is off:
+  # the image holds only Nix store paths and cv.toml, and gitleaks covers the repo.
+  - name: scan
+    <<: *host_nix
+    volumes:
+      - /nix:/nix:ro
+      - /var/cache/woodpecker/trivy:/trivy-cache
+    commands:
+      - >-
+        nix develop .#ci -c trivy image --input image.tar --ignorefile .trivyignore.yaml
+        --cache-dir /trivy-cache --scanners vuln --timeout 15m --skip-version-check
+        --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress
+
+  - name: publish
+    <<: *host_nix
+    extra_hosts:
+      - "gitea.local:192.168.1.5"
+    environment:
+      PATH: /nix/var/nix/profiles/system/sw/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      NIX_REMOTE: daemon
+      NIX_CONFIG: |
+        experimental-features = nix-command flakes
+        accept-flake-config = false
+      XDG_CACHE_HOME: /woodpecker/.cache
+      REGISTRY_USER:
+        from_secret: ci_registry_user
+      REGISTRY_PASSWORD:
+        from_secret: ci_registry_password
+    commands:
+      - >-
+        nix develop .#ci -c skopeo --insecure-policy copy --dest-creds "$REGISTRY_USER:$REGISTRY_PASSWORD"
+        docker-archive:image.tar docker://gitea.local/nate/cv-mcp:${CI_COMMIT_SHA}
+      # Mutable tier tag, same digest. Deploys always use the SHA tag.
+      - >-
+        nix develop .#ci -c skopeo --insecure-policy copy --src-creds "$REGISTRY_USER:$REGISTRY_PASSWORD"
+        --dest-creds "$REGISTRY_USER:$REGISTRY_PASSWORD"
+        docker://gitea.local/nate/cv-mcp:${CI_COMMIT_SHA} docker://gitea.local/nate/cv-mcp:testing
