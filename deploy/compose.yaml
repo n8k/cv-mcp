@@ -1,7 +1,7 @@
-# Both tiers on the Pi (testing, production). Woodpecker copies this file to
+# Both tiers on the EliteDesk (testing, production). Woodpecker copies this file to
 # /opt/cicd/cv-mcp/<tier>/compose.yaml (cd.yaml for testing, release.yaml for production)
 # and writes release.env beside it; cv-mcp-<tier>-deploy.service (NixOS config repo,
-# hosts/nixos/projects/cv-mcp-pipeline.nix) runs it with two env files:
+# hosts/elitedesk/projects/cv-mcp.nix) runs it with two env files:
 #   /run/secrets/rendered/cv-mcp-<tier>.env   APP_TIER, APP_PORT, CV_MCP_CONTROL_TOKEN
 #                                             (testing only, when enabled)
 #   release.env                               APP_IMAGE=gitea.local/nate/cv-mcp:<sha>

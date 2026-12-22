@@ -12,18 +12,18 @@ files were written by hand to its spec.
 | App | `cv-mcp`, Python, Tier 2. Reason: needs FastMCP (PROJECT.md `## Apps`) |
 | Toolchain | Nix: `devShells.{default,ci}`, `packages.{cv-mcp,image}`, `checks.tests` |
 | Branching | trunk (`main`) |
-| Tiers | testing and production, both on the Pi (docker compose), from the same aarch64 image. Production is public at `https://n8k.org` through a Cloudflare Tunnel. No staging |
-| Host module | NixOS config repo: `hosts/nixos/projects/cv-mcp-pipeline.nix`, `modules/domains/cv-mcp-domains.nix` |
+| Tiers | testing and production, both on the EliteDesk (docker compose, since 2026-12-22; on the Pi before), from the same x86_64 image. The Pi keeps the front door: nginx for `cv-mcp.local` and the Cloudflare Tunnel that makes production public at `https://n8k.org`. No staging |
+| Host module | NixOS config repo: `hosts/elitedesk/projects/cv-mcp.nix` (deploys, control token) and `cv-mcp-tiers.nix` there; on the Pi `hosts/nixos/projects/cv-mcp-pipeline.nix` (nginx, tunnel, probes, Grafana dashboard) and `modules/domains/cv-mcp-domains.nix` |
 
 ## Flow
 
 ```
-push to main ─► ci.yaml ─► image.yaml ─────────► cd.yaml ─► testing (Pi, https://cv-mcp.local)
-                lint       image (aarch64)        writes testing/release.env
+push to main ─► ci.yaml ─► image.yaml ─────────► cd.yaml ─► testing (EliteDesk, https://cv-mcp.local)
+                lint       image (x86_64)         writes testing/release.env
                 test       scan                   verify /health
                            publish gitea.local/nate/cv-mcp:<sha>, :testing
 
-human: Promote → production ─► release.yaml ────► production (Pi, https://n8k.org)
+human: Promote → production ─► release.yaml ────► production (EliteDesk, https://n8k.org)
                                check (main, image exists)
                                tag :production
                                writes production/release.env
@@ -42,16 +42,17 @@ testing ran and CI scanned; promotion never rebuilds.
 | lint | `nix develop .#ci -c ruff check .`, `nixfmt --check` on the Nix files | always |
 | test | `nix flake check` (pytest suite + app package as derivations) | always |
 
-`ci.yaml` has no `labels:`, so either Woodpecker agent can run it. `image.yaml`,
-`cd.yaml` and `release.yaml` say `labels: host: pi`: the image is aarch64 and built
-by the Pi's nix-daemon, and the deploys write into the Pi's `/opt/cicd`. Clones point
-`gitea.local` at the Pi's LAN address (192.168.1.5), which works from either agent.
+`ci.yaml` has no `labels:`, so it runs on the default agent (the EliteDesk). `image.yaml`,
+`cd.yaml` and `release.yaml` say `labels: host: elitedesk`: the image is x86_64 and built
+by the EliteDesk's nix-daemon, and the deploys write into the EliteDesk's `/opt/cicd`.
+Clones point `gitea.local` at the Pi's LAN address (192.168.1.5), which works from either
+agent; `verify` reaches `cv-mcp.local` through the Pi's nginx the same way.
 
-### `.woodpecker/image.yaml`: after `ci`, push to `main` and manual (Pi agent)
+### `.woodpecker/image.yaml`: after `ci`, push to `main` and manual (EliteDesk agent)
 
 | Step | Runs | When |
 |---|---|---|
-| image | `"$(nix build --print-out-paths .#image)" > image.tar` (aarch64) | main |
+| image | `"$(nix build --print-out-paths .#image)" > image.tar` (x86_64) | main |
 | scan | `trivy image --input image.tar --ignorefile .trivyignore.yaml`, fails on fixable HIGH/CRITICAL | main |
 | publish | `skopeo copy` to `gitea.local/nate/cv-mcp:${CI_COMMIT_SHA}`, then `:testing` → same digest | main |
 
@@ -94,7 +95,8 @@ Fill in after each deploy (the SHA is also the image tag).
 | testing | Pi, `/opt/cicd/cv-mcp/testing`, port 8250 | `gitea.local/nate/cv-mcp:<sha>` | `b97345e240294ad637fc3e686696782d0ea19ae1` (main after #15) | 2026-10-24 |
 | production | Pi, `/opt/cicd/cv-mcp/production`, port 8251 | `gitea.local/nate/cv-mcp:<sha>` | `b97345e240294ad637fc3e686696782d0ea19ae1` (main after #15: repo layout under `src/` and `docs/`, cached Trivy scan; same content as `470d904`) | 2026-10-24 |
 
-Which commit is running: `cat /opt/cicd/cv-mcp/<tier>/release.env` on the Pi.
+Which commit is running: `cat /opt/cicd/cv-mcp/<tier>/release.env` on the EliteDesk (on the
+Pi before 2026-12-22; the rows above are Pi deploys).
 
 ## Milestone sign-offs
 
@@ -163,16 +165,17 @@ Nothing is rebuilt either way. Never deploy `:testing`, `:production` or
 
 | Name | Tier | Port (127.0.0.1) | How it is reached |
 |---|---|---|---|
-| `cv-mcp.local` | testing | 8250 → container 8000 | LAN, host nginx with the shared certificate. `/mcp`, `/control/mcp`, `/health`, `/` |
-| `n8k.org` | production | 8251 → container 8000 | Public: Cloudflare DNS + TLS → tunnel `988e0353-cb31-49a7-9691-aa7822356bfc` → `cloudflared` on the Pi. Only `/`, `/health`, `/mcp`; anything else 404 |
+| `cv-mcp.local` | testing | 8250 → container 8000 | LAN, the Pi's nginx with the shared certificate → `http://elitedesk:8250`. `/mcp`, `/control/mcp`, `/health`, `/` |
+| `n8k.org` | production | 8251 → container 8000 | Public: Cloudflare DNS + TLS → tunnel `988e0353-cb31-49a7-9691-aa7822356bfc` → `cloudflared` on the Pi → `http://elitedesk:8251`. Only `/`, `/health`, `/mcp`; anything else 404 |
 
 - Generated by `modules/domains/cv-mcp-domains.nix`: `cv-mcp.local`.
 - nginx vhosts in `cv-mcp-pipeline.nix`: `cv-mcp.local`. The two lists match.
 - `n8k.org` is a Cloudflare DNS record (`cloudflared tunnel route dns cv-mcp
   n8k.org`, CNAME to `<tunnel id>.cfargotunnel.com`), not a local name; the
   tunnel's ingress rules are in `cv-mcp-pipeline.nix`.
-- Port block 8250–8259 (quartet 8220s, 321fire 8230s, star_tensai 8240s). The
-  module asserts no collision with `services.cicdCenter.ports`.
+- Port block 8250–8259 (quartet 8220s, 321fire 8230s, star_tensai 8240s). On the
+  EliteDesk each port is also opened on its LAN address for the Pi only (`lan-proxy.nix`),
+  which is how nginx and `cloudflared` reach it.
 
 ## Secrets (names only)
 
@@ -183,14 +186,14 @@ Nothing is rebuilt either way. Never deploy `:testing`, `:production` or
 | `ci_registry_user` | global | cicd.nix `globalSecrets` (exists) | image.yaml publish; release.yaml check, tag |
 | `ci_registry_password` | global | cicd.nix `globalSecrets` (exists) | image.yaml publish; release.yaml check, tag |
 
-No repo secrets: nothing leaves the Pi.
+No repo secrets.
 
-### sops-nix (runtime, on the Pi)
+### sops-nix (runtime)
 
 | Key in secrets.yaml | Used by |
 |---|---|
-| `cv-mcp/testing/CV_MCP_CONTROL_TOKEN` | testing `/control/mcp` bearer token |
-| `cloudflared/cv-mcp` | the tunnel's credentials JSON (`AccountTag`, `TunnelID`, `TunnelSecret`), loaded by `cloudflared` as a systemd credential |
+| `cv-mcp/testing/CV_MCP_CONTROL_TOKEN` | testing `/control/mcp` bearer token (EliteDesk) |
+| `cloudflared/cv-mcp` | the tunnel's credentials JSON (`AccountTag`, `TunnelID`, `TunnelSecret`), loaded by `cloudflared` as a systemd credential (Pi) |
 
 The Cloudflare account certificate (`cert.pem`, from `cloudflared tunnel login`)
 can manage every tunnel on the account and is not needed to run this one; it is

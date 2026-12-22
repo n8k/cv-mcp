@@ -1,7 +1,7 @@
 # ci.yaml — lint and test.
 #
-# No labels, so it can run on either Woodpecker agent (the EliteDesk, x86_64, once it is the
-# default); on main, image.yaml then builds, scans and publishes the aarch64 image on the Pi.
+# No labels, so it runs on the default Woodpecker agent (the EliteDesk, x86_64); on main,
+# image.yaml then builds, scans and publishes the x86_64 image there.
 # Every step uses the agent host's own nix-daemon (/nix
 # mounted read-only, host nix client), so the Python closure is fetched once into the host
 # store, not on every run. Tools come from the flake's devShells.ci (`nix develop .#ci`).

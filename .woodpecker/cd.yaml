@@ -1,10 +1,10 @@
-# cd.yaml — deploy the testing tier on the Pi after ci.yaml and image.yaml pass on main.
+# cd.yaml — deploy the testing tier on the EliteDesk after ci.yaml and image.yaml pass on main.
 #
 # Same contract as hippo and 321fire: this workflow only writes two files into
 # /opt/cicd/cv-mcp/testing/ and never talks to Docker itself.
 #   compose.yaml   copied from deploy/compose.yaml
 #   release.env    APP_IMAGE=gitea.local/nate/cv-mcp:<commit sha>
-# cv-mcp-testing-deploy.path (NixOS config repo, hosts/nixos/projects/cv-mcp-pipeline.nix)
+# cv-mcp-testing-deploy.path (NixOS config repo, hosts/elitedesk/projects/cv-mcp.nix)
 # sees release.env change and runs `docker compose up --wait`. Then `verify` checks
 # https://cv-mcp.local/health through nginx.
 #
@@ -19,9 +19,10 @@ when:
 depends_on:
   - image
 
-# Runs on the Pi's agent: it deploys to or builds for the Pi.
+# Runs on the EliteDesk's agent: it deploys into the EliteDesk's /opt/cicd, where both
+# tiers run (NixOS config repo: hosts/elitedesk/projects/cv-mcp.nix).
 labels:
-  host: pi
+  host: elitedesk
 
 clone:
   git:
@@ -57,7 +58,8 @@ steps:
   - name: verify
     <<: *host_nix
     extra_hosts:
-      - "cv-mcp.local:host-gateway"
+      # The name is the Pi's nginx, which proxies to the EliteDesk.
+      - "cv-mcp.local:192.168.1.5"
     environment:
       PATH: /nix/var/nix/profiles/system/sw/bin:/usr/sbin:/usr/bin:/sbin:/bin
       NIX_REMOTE: daemon
