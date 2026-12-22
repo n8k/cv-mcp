@@ -2,13 +2,15 @@
 
 Status: Approved 2026-10-22. Revised 2026-10-23: production moved from Azure
 Container Apps to the Pi behind a Cloudflare Tunnel (approved by merging the PR
-that carries this revision).
+that carries this revision). Revised 2026-12-22: both tiers moved to the
+EliteDesk (x86_64 image); the Pi keeps nginx, the tunnel and the probes
+(approved by merging the PR that carries this revision).
 
 ## Overview
 
 One Python process (FastMCP over Streamable HTTP) reads `cv.toml` on every
-call and answers MCP requests. The same aarch64 image runs as two tiers on the
-Pi: testing, on the home network behind nginx with an extra control endpoint,
+call and answers MCP requests. The same x86_64 image runs as two tiers on the
+EliteDesk home server: testing, on the home network behind nginx with an extra control endpoint,
 and a read-only production tier that reviewers reach at `https://n8k.org`
 through a Cloudflare Tunnel.
 
@@ -19,13 +21,16 @@ flowchart LR
     CL[Claude connector]
   end
   CF[Cloudflare edge<br/>n8k.org, TLS]
-  subgraph Pi["Raspberry Pi 4B"]
+  subgraph Pi["Raspberry Pi 4B (front door)"]
     CD[cloudflared<br/>outbound tunnel]
-    P[cv-mcp production<br/>/mcp read-only<br/>/health]
     NG[nginx<br/>cv-mcp.local]
+    PR[Prometheus agent]
+  end
+  subgraph ED["EliteDesk (x86_64)"]
+    P[cv-mcp production<br/>/mcp read-only<br/>/health]
     T[cv-mcp testing<br/>/mcp read-only<br/>/control/mcp token<br/>/health]
     GT[Gitea + registry] --> WP[Woodpecker]
-    PR[Prometheus / Loki]
+    LK[Loki / Grafana]
   end
   GH[GitHub n8k/cv-mcp]
   CS -->|HTTPS| CF
@@ -116,7 +121,7 @@ Control MCP surface (testing):
 - `reload`: clears any cached state and re-reads the file.
 
 External APIs: none at runtime. CI uses only the Gitea container registry on
-the Pi.
+the EliteDesk.
 
 ## Deployment
 
@@ -124,13 +129,13 @@ the Pi.
   - `devShells.default` and `devShells.ci`: Python with FastMCP, pytest.
   - `packages.cv-mcp`: the app.
   - `packages.image`: `dockerTools.streamLayeredImage`, built natively on the
-    Pi (aarch64). The flake also builds for x86_64-linux, for development on
-    the laptop.
-- Registry: Gitea on the Pi, `gitea.local/nate/cv-mcp:<git-sha>`. CI publishes
+    EliteDesk (x86_64). The flake also builds for aarch64-linux (the Pi, where
+    the tiers ran until 2026-12).
+- Registry: Gitea on the EliteDesk, `gitea.local/nate/cv-mcp:<git-sha>`. CI publishes
   each scanned `main` commit there.
-- Both tiers run as docker compose projects on the Pi, from the same image, each
-  bound to `127.0.0.1` on a port from the project's block (8250–8259):
-  - Testing: port 8250, `https://cv-mcp.local` through host nginx with the
+- Both tiers run as docker compose projects on the EliteDesk, from the same image,
+  each bound to `127.0.0.1` on a port from the project's block (8250–8259):
+  - Testing: port 8250, `https://cv-mcp.local` through the Pi's nginx with the
     shared certificate; deployed on every push to `main`.
   - Production: port 8251; deployed only when Nate promotes a tested pipeline
     in Woodpecker. Production runs the exact image testing ran; nothing is
@@ -139,16 +144,19 @@ the Pi.
   to Cloudflare. Cloudflare serves `https://n8k.org` (DNS, TLS) and forwards
   requests through the tunnel. The tunnel forwards only `/`, `/health` and
   `/mcp` for `n8k.org`; every other path or hostname gets a 404 from
-  `cloudflared`. No inbound port is opened on the router or the Pi.
-- Defined in the NixOS config repo: `hosts/nixos/projects/cv-mcp-pipeline.nix`
-  (tiers, deploy units, tunnel, probes, secrets).
+  `cloudflared`, which forwards to the EliteDesk. No inbound port is opened on
+  the router; each tier's port is opened on the EliteDesk's LAN address to the
+  Pi only.
+- Defined in the NixOS config repo: `hosts/elitedesk/projects/cv-mcp.nix` and
+  `cv-mcp-tiers.nix` (tiers, deploy units, control token) and, on the Pi,
+  `hosts/nixos/projects/cv-mcp-pipeline.nix` (nginx, tunnel, probes, dashboard).
 - Resource expectations: about 60–100 MB RAM per tier; negligible CPU and disk.
 
 ## Secrets
 
 | Name | Scope | Used by |
 |---|---|---|
-| `CV_MCP_CONTROL_TOKEN` | runtime (testing), sops-nix | Control endpoint on the Pi |
+| `CV_MCP_CONTROL_TOKEN` | runtime (testing), sops-nix | Control endpoint (EliteDesk) |
 | Cloudflare Tunnel credentials (`cloudflared/cv-mcp`) | runtime (host), sops-nix | `cloudflared` |
 | `ci_registry_user`, `ci_registry_password` | CI, Woodpecker (global, existing) | Publishing and tagging the image |
 
@@ -189,14 +197,14 @@ Production has no runtime secrets. The Cloudflare account certificate
   reaches only the production container, and only `/`, `/health` and `/mcp`,
   through the tunnel `cloudflared` opened from the Pi. Anyone can call those.
 - What an attacker can do on production: read the CV, which is public anyway,
-  and send load to the Pi. The container is read-only and runs as a non-root
+  and send load to the EliteDesk. The container is read-only and runs as a non-root
   user; production serves no control endpoint (enforced by an assertion in the
   NixOS module, and unreachable anyway because the tunnel does not forward
   `/control`). Cloudflare's free plan adds DDoS protection; a rate-limiting
   rule can be added in its dashboard if abuse appears.
 - What changes compared with a cloud host: the home network is now behind the
   public path. Exposure is limited to one outbound connection and one
-  localhost port; a compromise of the container would still be on the Pi, so
+  localhost port; a compromise of the container would still be on the home server, so
   it stays read-only, unprivileged and without secrets.
 - Testing control endpoint: reachable only on the home network through nginx,
   and only with the token. Its tools change nothing persistent.
@@ -204,7 +212,7 @@ Production has no runtime secrets. The Cloudflare account certificate
   belongs in it.
 - Supply chain: dependency versions pinned by the flake lock.
 - Visit log: holds personal data (network-level IPs, job descriptions passed
-  to `assess_role_fit`). It stays on the Pi (journal and Loki, LAN-only Grafana),
+  to `assess_role_fit`). It stays at home (journal and Loki on the EliteDesk, LAN-only Grafana),
   expires after 30 days, and is announced on the landing page and in the MCP
   instructions. A logging failure never fails a request.
 

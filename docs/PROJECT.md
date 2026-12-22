@@ -2,7 +2,8 @@
 
 Status: Approved 2026-10-22. Revised 2026-10-23: production moved from Azure
 Container Apps to the Pi behind a Cloudflare Tunnel (approved by merging the PR
-that carries this revision).
+that carries this revision). Revised 2026-12-22: both tiers moved from the
+Pi to the EliteDesk (approved by merging the PR that carries this revision).
 
 ## Summary
 
@@ -22,9 +23,9 @@ demonstrates AI-native work instead of describing it. The repository is
   criterion, with the evidence text, against criteria the reviewer supplies.
   Missing words are shown, not hidden, and labelled as missing words rather
   than missing experience, so a reviewer's AI checks before calling a gap.
-- G4. Production costs nothing to host: it runs on the Pi, and the only running
+- G4. Production costs nothing to host: it runs on the home server, and the only running
   cost is the `n8k.org` domain.
-- G5. Changes reach production only through testing on the Pi and an explicit
+- G5. Changes reach production only through testing at home and an explicit
   human approval.
 - G6. Nate can see how the CV is used: page visits, MCP sessions, the tools
   called with their arguments and results, in Grafana, kept for 30 days.
@@ -60,9 +61,9 @@ demonstrates AI-native work instead of describing it. The repository is
 | R6 | `search_cv` and `assess_role_fit` match keywords as whole words, case-insensitively, by word stem (led / leadership, trained / training, British and American spelling); `assess_role_fit` also matches phrases whose words sit close together, job titles, equivalents listed in `cv.toml` (`[matching.equivalents]`) and higher JLPT levels for lower ones | must | brainstorm "Known issues"; Nate, 2026-10-29 (false gaps with a weaker model) |
 | R7 | Real CV content replaces all placeholders; only LinkedIn-level information | must | brainstorm "To do"; history-rewrite discussion |
 | R8 | Automated tests cover every tool, resource and the prompt, and run in CI | must | Clarify round 1 Q5 |
-| R9 | Testing tier on the Pi exposes a control endpoint (`validate_cv`, `reload`) protected by an approval token; production does not | must | Clarify round 1 Q4 |
-| R10 | Production on the Pi, public HTTPS at `https://n8k.org` through a Cloudflare Tunnel; no inbound port opened | must | Nate, 2026-10-23 (replaces Azure Container Apps) |
-| R11 | Image built by Nix; both tiers run the same aarch64 image | must | Clarify round 1 Q3; revised 2026-10-23 |
+| R9 | Testing tier exposes a control endpoint (`validate_cv`, `reload`) protected by an approval token; production does not | must | Clarify round 1 Q4 |
+| R10 | Production on the home server (EliteDesk since 2026-12-22), public HTTPS at `https://n8k.org` through a Cloudflare Tunnel; no inbound port opened | must | Nate, 2026-10-23 (replaces Azure Container Apps) |
+| R11 | Image built by Nix; both tiers run the same image (x86_64 since 2026-12-22) | must | Clarify round 1 Q3; revised 2026-10-23, 2026-12-22 |
 | R12 | README connect steps verified against current Copilot Studio and Claude UIs | should | brainstorm "Open questions" |
 | R13 | Fictional example CV kept in `examples/` for tests | should | first build session |
 | R14 | `assess_role_fit` accepts role criteria supplied by the caller; the CV file holds only generic defaults that name no role | must | Nate, after M2 |
@@ -88,7 +89,7 @@ cv-mcp | python | yes | needs FastMCP
 
 ## Delivery
 
-- Tiers: testing and production, both on the Pi. Production is public through a
+- Tiers: testing and production, both on the EliteDesk. Production is public through a
   Cloudflare Tunnel. No staging.
 - Triggers: push to `main` → test, build, deploy to testing. Production is a
   manual promotion after Nate's approval.
@@ -106,13 +107,13 @@ cv-mcp | python | yes | needs FastMCP
 | FastMCP 4.x not in nixpkgs or too old there | medium | medium | Package it with `buildPythonPackage` in the flake; pin the version |
 | Home internet or power outage takes production down | medium | medium | Public probe alerts within minutes; acceptable for a CV. The same image can move to a cloud host later if uptime matters more |
 | The public path exposes the home network | low | high | Outbound-only tunnel, no inbound port; the tunnel forwards only `/`, `/health` and `/mcp`; read-only, non-root container; no control endpoint in production; Cloudflare in front (TLS, DDoS protection, optional rate limits) |
-| Production competes with CI and other projects for the Pi's CPU and memory | low | low | The server is small (about 60–100 MB); CI is capped at two workflows |
+| Production competes with CI and other projects for the server's CPU and memory | low | low | The server is small (about 60–100 MB); CI is capped at two workflows |
 | Personal or employer-sensitive details reach the public file | low | high | Content sign-off in M2; repo history already scrubbed once |
 
 ## Assumptions
 
 - Cloudflare's free plan covers the tunnel, DNS and TLS for `n8k.org`.
-- Reviewer traffic is small enough for the Pi.
+- Reviewer traffic is small enough for the home server.
 - Gitea on the Pi is the pipeline's source of truth and push-mirrors to the
   public GitHub repo `n8k/cv-mcp` (agent's assumption; overrule if GitHub
   should stay primary).
@@ -143,9 +144,10 @@ cv-mcp | python | yes | needs FastMCP
 | 2026-10-22 | No authentication on production | Public, read-only, LinkedIn-level content | Token or OAuth |
 | 2026-10-22 | Reviewers supply role-fit criteria | Criteria in a public file would reveal the role; criteria written from the CV always match | Real criteria in `cv.toml` |
 | 2026-10-23 | Production on the Pi, public at `n8k.org` through a Cloudflare Tunnel | Azure's setup was too heavy for a small public service; free; production runs byte-for-byte the tested image; no emulation or second registry; always on, so no cold start | Azure Container Apps (chosen 2026-10-22, dropped), Koyeb (0.1 vCPU free instance), Google Cloud Run (billing account, Artifact Registry), Render (one-minute cold start), Oracle Cloud Always Free (a VM to run, hard sign-up) |
-| 2026-10-23 | One aarch64 image for both tiers | Both tiers run on the Pi | x86_64 image built under emulation for a cloud host |
+| 2026-10-23 | ~~One aarch64 image for both tiers~~ (superseded 2026-12-22) | Both tiers run on the Pi | x86_64 image built under emulation for a cloud host |
 | 2026-10-24 | Log visits and MCP calls to stdout, journald and Loki; 30 days; truncated IPs; notice on the page; no time-on-page beacon | See who uses the CV and how, with what is already running and no extra store; truncated IPs and a notice keep it proportionate (APPI, GDPR) | Full IPs; a SQLite log on a volume for longer history; a JavaScript beacon for time on page; Cloudflare Web Analytics |
 | 2026-10-29 | Stem and near-phrase matching, searchable job titles, CV-file equivalents, JLPT level rule; "gap" renamed "not found in CV text" with reading instructions and evidence text in every result | Literal matching made the tool itself report false gaps (C-level, team leadership, risk management, JLPT N2) that weaker models repeated as fact | Leave matching literal and rely on the reviewer's model; an embedding or LLM matcher (non-deterministic, needs a model at runtime) |
+| 2026-12-22 | Both tiers on the EliteDesk, one x86_64 image built there; the Pi keeps nginx, the Cloudflare Tunnel and the probes | Moving compute off the Pi (NixOS config repo plan): faster builds and deploys; the public path and names stay the same | Keep the tiers on the Pi; move `cloudflared` to the EliteDesk too (the tunnel also carries other projects' hostnames) |
 
 ## Sources
 

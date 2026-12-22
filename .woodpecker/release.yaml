@@ -1,4 +1,5 @@
-# release.yaml — promote a commit to production (on the Pi, public at https://n8k.org).
+# release.yaml — promote a commit to production (on the EliteDesk, public at https://n8k.org
+# through the Pi's Cloudflare Tunnel).
 #
 # Runs only on a Woodpecker deployment event to `production`: a human opens the
 # pipeline of a commit that passed ci.yaml and cd.yaml and chooses Promote →
@@ -24,9 +25,10 @@ when:
   - event: deployment
     evaluate: 'CI_PIPELINE_DEPLOY_TARGET == "production"'
 
-# Runs on the Pi's agent: it deploys to or builds for the Pi.
+# Runs on the EliteDesk's agent: it deploys into the EliteDesk's /opt/cicd, where both
+# tiers run (NixOS config repo: hosts/elitedesk/projects/cv-mcp.nix).
 labels:
-  host: pi
+  host: elitedesk
 
 clone:
   git:

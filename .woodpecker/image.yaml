@@ -1,11 +1,11 @@
 # image.yaml — build, scan and publish the testing image, after ci.yaml passes on main.
 #
-#   image    stream the aarch64 image to image.tar
+#   image    stream the x86_64 image to image.tar
 #   scan     Trivy on image.tar, fails on fixable HIGH/CRITICAL
 #   publish  push gitea.local/nate/cv-mcp:<sha>, then move the `testing` tag to it
 #
-# Runs on the Pi's agent (`labels: host: pi`): the image runs on the Pi (aarch64), and the
-# Pi's own nix-daemon builds it. Needs the repo Trusted (network + volumes).
+# Runs on the EliteDesk's agent (`labels: host: elitedesk`): the image runs there (x86_64),
+# and its own nix-daemon builds it. Needs the repo Trusted (network + volumes).
 
 when:
   - event: [push, manual]
@@ -15,7 +15,7 @@ depends_on:
   - ci
 
 labels:
-  host: pi
+  host: elitedesk
 
 clone:
   git:
@@ -43,7 +43,7 @@ steps:
     commands:
       - '"$(nix build --no-link --print-out-paths .#image)" > image.tar'
 
-  # The vulnerability DB is kept in the host's /var/cache/woodpecker/trivy (cicd.nix), so
+  # The vulnerability DB is kept in the host's /var/cache/woodpecker/trivy (ci-agent.nix), so
   # only changes are downloaded, not the whole DB on every run. Secret scanning is off:
   # the image holds only Nix store paths and cv.toml, and gitleaks covers the repo.
   - name: scan
